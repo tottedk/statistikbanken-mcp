@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import json
+import socket
 import threading
 from datetime import date, datetime
 from http.client import HTTPConnection
@@ -1199,6 +1200,64 @@ def _post(port: int, payload: dict, path: str = "/api/ask") -> HTTPConnection:
     body = json.dumps(payload).encode()
     connection.request("POST", path, body=body, headers={"Content-Type": "application/json"})
     return connection.getresponse()
+
+
+def _raw_post(port: int, content_length: str) -> bytes:
+    request = (
+        "POST /api/ask HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {content_length}\r\n"
+        "\r\n"
+        '{"question":"hej"}'
+    )
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(request.encode())
+        chunks = [sock.recv(4096)]
+        sock.settimeout(1)
+        try:
+            while True:
+                more = sock.recv(4096)
+                if not more:
+                    break
+                chunks.append(more)
+        except TimeoutError:
+            pass
+    return b"".join(chunks)
+
+
+def test_invalid_content_length_is_rejected() -> None:
+    settings = Settings(
+        llm="ollama",
+        base_url="http://127.0.0.1:11434/v1",
+        model="qwen2.5",
+        api_key="ollama",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+
+    def answer(question: str) -> TurnResult:
+        return TurnResult(answer=f"Svar: {question}", facts=[], calls=[])
+
+    handler = _handler(settings, Limiter(10, 10), answer)
+    assert handler.timeout == 30
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        for length in ("-1", "abc"):
+            response = _raw_post(port, length)
+            assert b" 400 " in response.split(b"\r\n", 1)[0], length
+            assert b"Traceback" not in response
+    finally:
+        server.shutdown()
 
 
 def test_chart_series_groups_periods_and_skips_a_single_point() -> None:

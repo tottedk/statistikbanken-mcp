@@ -5105,6 +5105,8 @@ def _handler(settings: Settings, limiter: Limiter, answer: Any) -> type[BaseHTTP
     gate = _Gate(settings.max_concurrent) if settings.max_concurrent else None
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path == "/healthz":
@@ -5121,7 +5123,15 @@ def _handler(settings: Settings, limiter: Limiter, answer: Any) -> type[BaseHTTP
             if not self._proxy_ok():
                 return
             path = self.path.split("?", 1)[0]
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw_length = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_length)
+            except ValueError:
+                self._json(400, {"error": "Forespørgslen kunne ikke læses."})
+                return
+            if length < 0:
+                self._json(400, {"error": "Forespørgslen kunne ikke læses."})
+                return
             limit = EXPORT_MAX_BYTES if path == "/api/export" else MAX_BODY_BYTES
             if length > limit:
                 self._json(400, {"error": "Forespørgslen er for lang."})
