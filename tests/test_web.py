@@ -830,6 +830,53 @@ def test_each_question_starts_a_fresh_conversation() -> None:
     assert second.answer == NO_DATA_ANSWER
 
 
+def test_only_transient_model_errors_are_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from statistikbanken_mcp.web import answer_with_server
+
+    settings = Settings(
+        llm="xai",
+        base_url="https://api.x.ai/v1",
+        model="grok-4",
+        api_key="dummy",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+
+    def run_status(status: int | None, *, timeout: bool = False) -> int:
+        counts = {"n": 0}
+
+        def once(_settings: Settings, _question: str) -> TurnResult:
+            counts["n"] += 1
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                if timeout:
+                    raise httpx.TimeoutException("model hung")
+                return httpx.Response(status or 500, json={"error": "no"})
+
+            http = httpx.Client(transport=httpx.MockTransport(handler))
+            client = ChatClient("https://api.x.ai/v1", "dummy", "grok-4", 1, http=http)
+            try:
+                client.complete([{"role": "user", "content": "hej"}], [])
+            finally:
+                client.close()
+            return TurnResult(answer="ok", facts=[], calls=[])
+
+        monkeypatch.setattr("statistikbanken_mcp.web._answer_once", once)
+        with pytest.raises(LLMError):
+            answer_with_server(settings, "hej")
+        return counts["n"]
+
+    assert run_status(401) == 1
+    assert run_status(503) == 2
+    assert run_status(None, timeout=True) == 2
+
+
 def test_llm_timeout_is_distinct_from_a_statbank_timeout(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

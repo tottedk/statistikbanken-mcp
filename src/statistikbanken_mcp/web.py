@@ -653,6 +653,19 @@ form.addEventListener("submit", async (event) => {
 class LLMError(Exception):
     """The model could not be called. The message is safe to show."""
 
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        retryable: bool | None = None,
+        status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        if retryable is None:
+            retryable = message == LLM_TIMEOUT_TEXT
+        self.retryable = retryable
+
 
 @dataclass
 class ToolCall:
@@ -729,9 +742,19 @@ class ChatClient:
             response.raise_for_status()
             payload = response.json()
         except httpx.TimeoutException as exc:
-            raise LLMError(LLM_TIMEOUT_TEXT) from exc
+            raise LLMError(LLM_TIMEOUT_TEXT, retryable=True) from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            retryable = status == 429 or status >= 500
+            raise LLMError(
+                "Kunne ikke kontakte modellen.",
+                retryable=retryable,
+                status=status,
+            ) from exc
+        except httpx.ConnectError as exc:
+            raise LLMError("Kunne ikke kontakte modellen.", retryable=True) from exc
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
-            raise LLMError("Kunne ikke kontakte modellen.") from exc
+            raise LLMError("Kunne ikke kontakte modellen.", retryable=False) from exc
         return _parse_reply(payload)
 
 
@@ -4957,7 +4980,9 @@ class McpRunner:
 def _transient(exc: BaseException) -> bool:
     """One retry is worth it for a dropped model call or a dead MCP session."""
     for leaf in _unwrap(exc):
-        if isinstance(leaf, (LLMError, TimeoutError, ConnectionError)):
+        if isinstance(leaf, LLMError):
+            return leaf.retryable
+        if isinstance(leaf, (TimeoutError, ConnectionError)):
             return True
         folded = type(leaf).__name__.casefold()
         if "timeout" in folded or "mcperror" in folded or folded.startswith("connect"):
