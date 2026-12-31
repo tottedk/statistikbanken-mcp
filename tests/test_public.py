@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ from statistikbanken_mcp.web import (
     chat_client,
     check_settings,
     client_ip,
+    load_dotenv,
     server_command,
     settings_from_env,
 )
@@ -121,6 +123,25 @@ def _post(
     if headers:
         sent.update(headers)
     return _request(port, "POST", path, payload, sent)
+
+
+def test_copied_env_example_keeps_public_defaults(
+    clean_env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    previous = dict(os.environ)
+    try:
+        load_dotenv(".env.example")
+        monkeypatch.setenv("STATBANK_PUBLIC", "1")
+        monkeypatch.setenv("XAI_API_KEY", "dummy")
+        monkeypatch.setenv("STATBANK_PROXY_SECRET", "test-proxy-secret")
+        settings = settings_from_env([])
+        assert settings.daily_cap == 40
+        assert settings.per_minute == 3
+        assert settings.max_question_chars == 300
+        assert settings.max_tool_calls == 6
+    finally:
+        os.environ.clear()
+        os.environ.update(previous)
 
 
 def test_local_defaults_are_unchanged(clean_env: None) -> None:
