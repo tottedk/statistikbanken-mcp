@@ -2382,7 +2382,6 @@ def _fact(place: str, period: str, value: int | float, unpublished: bool = False
 
 
 @pytest.mark.live
-@pytest.mark.live
 def test_scripted_model_uses_the_question_age_not_its_codes() -> None:
     """The model must send the age. An explicit code, and a 0-17 value, are kept."""
 
