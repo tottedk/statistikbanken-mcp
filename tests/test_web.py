@@ -1226,6 +1226,55 @@ def _raw_post(port: int, content_length: str) -> bytes:
     return b"".join(chunks)
 
 
+def test_post_requires_application_json() -> None:
+    settings = Settings(
+        llm="ollama",
+        base_url="http://127.0.0.1:11434/v1",
+        model="qwen2.5",
+        api_key="ollama",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+    called = {"n": 0}
+
+    def answer(question: str) -> TurnResult:
+        called["n"] += 1
+        return TurnResult(answer=f"Svar: {question}", facts=[], calls=[])
+
+    handler = _handler(settings, Limiter(10, 10), answer)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        body = json.dumps({"question": "hej"}).encode()
+        plain = HTTPConnection("127.0.0.1", port, timeout=5)
+        plain.request("POST", "/api/ask", body=body, headers={"Content-Type": "text/plain"})
+        rejected = plain.getresponse()
+        assert rejected.status == 415
+        rejected.read()
+        assert called["n"] == 0
+        charset = HTTPConnection("127.0.0.1", port, timeout=5)
+        charset.request(
+            "POST",
+            "/api/ask",
+            body=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        accepted = charset.getresponse()
+        assert accepted.status == 200
+        accepted.read()
+        assert called["n"] == 1
+    finally:
+        server.shutdown()
+
+
 def test_invalid_content_length_is_rejected() -> None:
     settings = Settings(
         llm="ollama",

@@ -5122,6 +5122,10 @@ def _handler(settings: Settings, limiter: Limiter, answer: Any) -> type[BaseHTTP
         def do_POST(self) -> None:  # noqa: N802
             if not self._proxy_ok():
                 return
+            media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().casefold()
+            if media != "application/json":
+                self._json(415, {"error": "Content-Type skal være application/json."})
+                return
             path = self.path.split("?", 1)[0]
             raw_length = self.headers.get("Content-Length", "0") or "0"
             try:
