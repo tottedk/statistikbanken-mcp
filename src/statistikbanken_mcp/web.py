@@ -850,9 +850,19 @@ async def run_turn(
             )
             return _turn(question, answer, facts, calls)
         messages.append(_assistant_message(reply))
-        for call in reply.tool_calls:
+        pending = list(reply.tool_calls)
+        for index, call in enumerate(pending):
             if used >= max_tool_calls:
+                for skipped in pending[index:]:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": skipped.id,
+                            "content": "Not run: tool limit reached.",
+                        }
+                    )
                 break
+            original_id = call.id
             if call.name == "find_tabel" and isinstance(call.arguments, dict):
                 call.arguments = apply_search_context(question, call.arguments)
             if call.name == "hent_data" and isinstance(call.arguments, dict):
@@ -871,11 +881,12 @@ async def run_turn(
                 call.name == "hent_data"
                 and isinstance(call.arguments, dict)
                 and _fetch_timed_out(result)
+                and used + 1 < max_tool_calls
             ):
                 calls.append(_trace(call, result))
                 used += 1
                 call = ToolCall(
-                    id=f"{call.id}:retry",
+                    id=original_id,
                     name=call.name,
                     arguments=_retry_fetch(call.arguments),
                     raw=call.raw,
@@ -890,7 +901,7 @@ async def run_turn(
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": call.id,
+                    "tool_call_id": original_id,
                     "content": _model_result(call.name, result),
                 }
             )

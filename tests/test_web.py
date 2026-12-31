@@ -1895,6 +1895,84 @@ class _TimeoutThen:
         return self.later
 
 
+def _declared_and_answered(messages: list[dict]) -> tuple[list[str], list[str]]:
+    declared: list[str] = []
+    answered: list[str] = []
+    for item in messages:
+        if item.get("role") == "assistant":
+            for call in item.get("tool_calls") or []:
+                declared.append(str(call["id"]))
+        if item.get("role") == "tool":
+            answered.append(str(item.get("tool_call_id")))
+    return declared, answered
+
+
+class _RecordingScript(ScriptedModel):
+    def __init__(self, replies: list[ChatReply]) -> None:
+        super().__init__(replies)
+        self.history: list[list[dict]] = []
+
+    def complete(self, messages: list[dict], tools: list[dict] | None) -> ChatReply:
+        self.history.append([dict(item) for item in messages])
+        return super().complete(messages, tools)
+
+
+def test_tool_replies_keep_declared_ids_after_retry_and_cap() -> None:
+    payload = {
+        "table": "FOLK1A",
+        "unit": "Antal",
+        "periods": ["2024K3"],
+        "rows": [{"OMRÅDE": "Rudersdal", "Tid": "2024K3", "value": 58381}],
+    }
+    timeout_tools = _TimeoutThen(json.dumps(payload))
+    timeout_model = _RecordingScript(
+        [
+            ChatReply(
+                "",
+                [
+                    _call(
+                        "hent_data",
+                        {"table": "FOLK1A", "values": {"OMRÅDE": ["230"], "Tid": ["2024K3"]}},
+                        "c2",
+                    )
+                ],
+            ),
+            ChatReply("58.381", []),
+        ]
+    )
+    asyncio.run(
+        run_turn(
+            timeout_model,
+            timeout_tools,
+            "Hvor mange indbyggere havde Rudersdal Kommune i 3. kvartal 2024?",
+            max_tool_calls=8,
+        )
+    )
+    declared, answered = _declared_and_answered(timeout_model.history[-1])
+    assert declared == answered
+    assert "c2" in declared
+    assert all(not item.endswith(":retry") for item in answered)
+
+    cap_tools = FakeTools({"find_tabel": "[]"})
+    cap_model = _RecordingScript(
+        [
+            ChatReply(
+                "",
+                [
+                    _call("find_tabel", {"query": "a"}, "c1"),
+                    _call("find_tabel", {"query": "b"}, "c2"),
+                    _call("find_tabel", {"query": "c"}, "c3"),
+                ],
+            ),
+            ChatReply("Delvist svar.", []),
+        ]
+    )
+    asyncio.run(run_turn(cap_model, cap_tools, "spørgsmål", max_tool_calls=1))
+    declared, answered = _declared_and_answered(cap_model.history[-1])
+    assert declared == ["c1", "c2", "c3"]
+    assert answered == ["c1", "c2", "c3"]
+
+
 def test_a_timed_out_fetch_is_retried_and_the_figure_is_shown() -> None:
     payload = {
         "table": "FOLK1A",
