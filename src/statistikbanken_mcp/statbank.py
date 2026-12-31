@@ -2957,12 +2957,24 @@ def _code_sample(variable: _Variable) -> str:
     return f"Codes: {listed}.{extra} Pass one of them in values."
 
 
+def _period_like_key(key: str, rows: list[dict[str, Any]]) -> bool:
+    folded = key.casefold()
+    if folded in {"tid", "periode", "period"}:
+        return True
+    values = [str(row.get(key) or "") for row in rows]
+    return bool(values) and all(
+        re.fullmatch(r"\d{4}(?:K[1-4]|M\d{2}|H[12])?", value) for value in values
+    )
+
+
 def _flag_unpublished(rows: list[dict[str, Any]]) -> None:
     if len(rows) < 2:
         return
     keys = [key for key in rows[0] if key != "value"]
     varying = [key for key in keys if len({row.get(key) for row in rows}) > 1]
     if len(varying) != 1:
+        return
+    if not _period_like_key(varying[0], rows):
         return
     trailing: list[dict[str, Any]] = []
     for row in reversed(rows):

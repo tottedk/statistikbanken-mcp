@@ -552,6 +552,17 @@ def test_tabelinfo_filter_finds_a_value_past_the_cap() -> None:
     ]
 
 
+def test_a_genuine_zero_on_a_place_row_is_not_unpublished() -> None:
+    from statistikbanken_mcp.statbank import _flag_unpublished
+
+    rows = [
+        {"OMRÅDE": "A", "value": 5},
+        {"OMRÅDE": "B", "value": 0},
+    ]
+    _flag_unpublished(rows)
+    assert "unpublished" not in rows[1]
+
+
 def test_explicit_code_sum_and_unpublished_zeros() -> None:
     ages = hent_data(
         "HFUDD11",
