@@ -2957,8 +2957,35 @@ def test_beregn_reports_numerator_denominator_and_result() -> None:
     assert payload["result"] == 12.5
     assert payload["unit"]
     calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
-    shown = _turn("Hvor stor er andelen?", "kun tekst", [], calls)
+    facts = [_population_fact(25), _population_fact(200, "2026K3", "Viborg")]
+    shown = _turn("Hvor stor er andelen?", "kun tekst", facts, calls)
     assert "12,5" in shown.answer
+
+
+def test_beregn_without_fetched_operands_is_not_shown() -> None:
+    from statistikbanken_mcp.server import beregn
+
+    payload = beregn("percent", 25, 200)
+    calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
+    shown = _turn("Hvor stor er andelen?", "kun tekst", [], calls)
+    assert "12,5" not in shown.answer
+    mixed = _turn(
+        "Hvor stor er andelen?",
+        "kun tekst",
+        [_population_fact(25)],
+        calls,
+    )
+    assert "12,5" not in mixed.answer
+
+
+def test_beregn_result_token_is_not_a_substring_match() -> None:
+    from statistikbanken_mcp.server import beregn
+
+    payload = beregn("difference", 114_766, 114_765)
+    facts = [_population_fact(114_766), _population_fact(114_765, "2025K4")]
+    calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
+    shown = guard_answer("Hvad er forskellen?", "Tallet er 114.766.", facts, calls)
+    assert "resultat 1" in shown
 
 
 def test_a_municipality_ranking_drops_non_municipal_areas() -> None:

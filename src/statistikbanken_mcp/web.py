@@ -2811,20 +2811,28 @@ def guard_answer(
     text = _with_partial_year(question, facts, text)
     text = _with_part_total(question, facts, text)
     text = _with_age_coverage(question, facts, text)
-    extra = _computed_sentence(calls)
+    extra = _computed_sentence(calls, facts)
     if not extra:
         return text
     token = extra.split("resultat ", 1)[-1].split(" ", 1)[0].rstrip(".")
-    if token in text:
+    try:
+        stated = _parse_stat_number(token)
+    except ValueError:
+        stated = None
+    if stated is not None and _near(stated, set(_numbers_in(text))):
         return text
     if not text or text in {NO_DATA_ANSWER, NO_FETCHED_NUMBERS}:
         return extra
     return f"{text}\n{extra}"
 
 
-def _computed_sentence(calls: list[dict[str, str]] | None) -> str:
+def _computed_sentence(
+    calls: list[dict[str, str]] | None,
+    facts: list[dict[str, Any]],
+) -> str:
     if not calls:
         return ""
+    allowed = {float(fact["value"]) for fact in facts if _single_value(fact)}
     for call in reversed(calls):
         if call.get("name") != "beregn":
             continue
@@ -2839,6 +2847,8 @@ def _computed_sentence(calls: list[dict[str, str]] | None) -> str:
             denominator = float(payload["denominator"])
             result = float(payload["result"])
         except (TypeError, ValueError, KeyError):
+            continue
+        if not (_near(numerator, allowed) and _near(denominator, allowed)):
             continue
         unit = str(payload.get("unit") or "").strip()
         unit_bit = f" ({unit})" if unit else ""
