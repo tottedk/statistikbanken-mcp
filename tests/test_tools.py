@@ -462,6 +462,36 @@ def test_sum_from_nested_in_values_is_moved_out(calls: list[dict[str, object]]) 
     assert "list_type" not in message
 
 
+def test_integer_codes_match_the_string_form() -> None:
+    integer = hent_data(
+        "FOLK1A",
+        values={"OMRÅDE": ["561", "791"]},
+        sum_range={"ALDER": [0, 17]},
+    )
+    string = hent_data(
+        "FOLK1A",
+        values={"OMRÅDE": ["561", "791"]},
+        sum_range={"ALDER": ["0", "17"]},
+    )
+    assert integer["rows"] == string["rows"]
+    assert integer["rows"][0]["value"] == 21616
+    tid = hent_data(
+        "FOLK1A",
+        values={
+            "OMRÅDE": ["561"],
+            "KØN": ["TOT"],
+            "CIVILSTAND": ["TOT"],
+            "ALDER": ["IALT"],
+            "Tid": 2026,
+        },
+    )
+    assert tid["rows"]
+    with pytest.raises(ToolError, match="must be a list of codes"):
+        hent_data("FOLK1A", values={"OMRÅDE": ["561"], "Tid": True})
+    with pytest.raises(ToolError, match="must be a list of codes"):
+        hent_data("FOLK1A", values={"OMRÅDE": ["561"], "Tid": [True]})
+
+
 def test_open_ended_age_becomes_sum_from(calls: list[dict[str, object]]) -> None:
     phrases = ["80+", ">=80", "80-", "80 og derover", "over 80"]
     for phrase in phrases:

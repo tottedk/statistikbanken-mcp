@@ -1535,15 +1535,27 @@ def _coerce_code_map(raw: Any, name: str) -> dict[str, list[str]] | None:
     return {str(key): _coerce_code_list(value, f"{name}.{key}") for key, value in raw.items()}
 
 
+def _code_text(value: Any, name: str) -> str:
+    if isinstance(value, bool):
+        raise StatbankError(f"{name} must be a list of codes, or one code.")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    raise StatbankError(f"{name} must be a list of codes, or one code.")
+
+
 def _coerce_code_list(value: Any, name: str) -> list[str]:
+    if isinstance(value, bool):
+        raise StatbankError(f"{name} must be a list of codes, or one code.")
+    if isinstance(value, int):
+        return [str(value)]
     if isinstance(value, str):
         return _split_codes(value)
     if isinstance(value, list):
         codes: list[str] = []
         for item in value:
-            if not isinstance(item, str):
-                raise StatbankError(f"{name} must be a list of codes, or one code.")
-            codes.extend(_split_codes(item))
+            codes.extend(_split_codes(_code_text(item, name)))
         return codes
     raise StatbankError(f"{name} must be a list of codes, or one code.")
 
