@@ -269,8 +269,14 @@ class StatbankClient:
             word in folded for word in ("befolkning", "indbyggere", "population", "people")
         )
         ranked: list[tuple[int, int, dict[str, Any]]] = []
+        text_scores = [_score_table(table, tokens, folded, named_ids) for table in catalogue]
+        # A year may rank tables that cover it only after the query matched
+        # at least one table. A nonsense query plus a year stays a miss.
+        year_context = (
+            bool(years) and not places and any(score is not None for score in text_scores)
+        )
         for index, table in enumerate(catalogue):
-            score = _score_table(table, tokens, folded, named_ids)
+            score = text_scores[index]
             place_hit = places if str(table.get("id")) == "FOLK1A" else []
             if places and years and place_hit and population_query:
                 # The named municipality stays on FOLK1A. first_period shows
@@ -280,6 +286,10 @@ class StatbankClient:
                 score = (score or 0) + 250
             elif years and not places and score is not None:
                 score = score + _coverage_adjustment(table, years)
+            elif year_context and score is None:
+                coverage = _coverage_adjustment(table, years)
+                if coverage > 0:
+                    score = coverage
             if score is None:
                 continue
             title = table.get("text") or ""

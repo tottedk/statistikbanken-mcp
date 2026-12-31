@@ -49,6 +49,14 @@ def test_a_year_does_not_turn_a_miss_into_hits() -> None:
     assert hits[0]["id"] == "BEFOLK2"
 
 
+def test_folketal_with_a_year_still_returns_folk1a() -> None:
+    hits = find_tabel("folketal 2020", limit=10)
+    ids = [hit["id"] for hit in hits]
+    assert "FOLK1A" in ids
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("zzzxxyyqqq 2020")
+
+
 def test_a_year_before_folk1a_ranks_a_table_that_covers_it() -> None:
     hits = find_tabel("befolkning siden 1934", limit=8)
     assert hits[0]["id"] == "BEFOLK2"
