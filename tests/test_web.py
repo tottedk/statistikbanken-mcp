@@ -2263,6 +2263,23 @@ def test_scripted_model_recovers_from_the_bad_time_sum() -> None:
     assert "7,556" not in result.answer
 
 
+def test_mcp_runner_keeps_find_tabel_as_a_json_list() -> None:
+    async def _run() -> object:
+        from mcp import Client
+
+        from statistikbanken_mcp.server import mcp
+
+        async with Client(mcp) as client:
+            runner = McpRunner(client)
+            await runner.prepare()
+            result = await runner.call("find_tabel", {"query": "befolkning", "limit": 3})
+            return json.loads(result)
+
+    payload = asyncio.run(_run())
+    assert isinstance(payload, list)
+    assert len(payload) == 3
+
+
 def test_app_lists_tools_from_the_mcp_server() -> None:
     assert list_server_tools() == ["find_tabel", "tabelinfo", "hent_data", "beregn"]
 

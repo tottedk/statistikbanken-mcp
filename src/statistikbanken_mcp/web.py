@@ -4890,6 +4890,9 @@ class McpRunner:
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         result = await self._client.call_tool(name, arguments)
+        structured = getattr(result, "structured_content", None)
+        if isinstance(structured, dict) and "result" in structured:
+            return json.dumps(structured["result"], ensure_ascii=False)
         parts = [block.text for block in result.content if getattr(block, "text", None)]
         return "\n".join(parts)
 
