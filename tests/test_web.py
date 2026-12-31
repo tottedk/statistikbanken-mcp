@@ -1688,6 +1688,29 @@ def test_a_long_series_still_quotes_the_latest_endpoint() -> None:
     assert "2000" in answer
 
 
+def test_coverage_uses_the_full_folk1a_tabelinfo_result() -> None:
+    from statistikbanken_mcp.server import tabelinfo
+
+    info = json.dumps(tabelinfo("FOLK1A"), ensure_ascii=False)
+    assert len(info) > 2000
+    tools = FakeTools({"tabelinfo": info, "find_tabel": "[]", "hent_data": "{}"})
+    model = ScriptedModel(
+        [
+            ChatReply("", [_call("tabelinfo", {"table": "FOLK1A"}, "c1")]),
+            ChatReply("Jeg fandt ingen tal.", []),
+        ]
+    )
+    result = asyncio.run(
+        run_turn(
+            model,
+            tools,
+            "Hvor mange boede der i Danmark i 2005?",
+            max_tool_calls=4,
+        )
+    )
+    assert "FOLK1A starter ved 2008K1" in result.answer
+
+
 def test_a_table_that_starts_later_is_named() -> None:
     question = "Hvor meget er befolkningen i Viborg Kommune vokset siden 2000?"
     calls = [

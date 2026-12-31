@@ -1398,9 +1398,23 @@ def _trace(call: ToolCall, result: str) -> dict[str, str]:
     arguments = call.arguments if isinstance(call.arguments, dict) else {}
     return {
         "name": call.name,
-        "arguments": _short(json.dumps(arguments, ensure_ascii=False, indent=2), TRACE_LIMIT),
-        "result": _short(result, TRACE_LIMIT),
+        "arguments": json.dumps(arguments, ensure_ascii=False, indent=2),
+        "result": result,
     }
+
+
+def _short_calls(calls: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Keep the page payload small. Guard checks use the full results."""
+    shortened: list[dict[str, str]] = []
+    for call in calls:
+        shortened.append(
+            {
+                "name": call.get("name") or "",
+                "arguments": _short(str(call.get("arguments") or ""), TRACE_LIMIT),
+                "result": _short(str(call.get("result") or ""), TRACE_LIMIT),
+            }
+        )
+    return shortened
 
 
 def _top_table(result: str) -> str | None:
@@ -2050,11 +2064,12 @@ def _turn(
     facts: list[dict[str, Any]],
     calls: list[dict[str, str]],
 ) -> TurnResult:
+    shown_calls = _short_calls(calls)
     if _household_exact_unpublished(question):
         return TurnResult(
             answer=_UNPUBLISHED_HOUSEHOLD,
             facts=[],
-            calls=calls,
+            calls=shown_calls,
             chart=[],
             csv="",
             show_numbers=False,
@@ -2068,14 +2083,14 @@ def _turn(
     if refusal:
         # The rows are real, but they are not the question. Do not chart them.
         return TurnResult(
-            answer=refusal, facts=[], calls=calls, chart=[], csv="", show_numbers=False
+            answer=refusal, facts=[], calls=shown_calls, chart=[], csv="", show_numbers=False
         )
     kept = _dedupe_facts(facts)
     chart = chart_series(kept)
     return TurnResult(
         answer=guard_answer(question, answer, kept, calls),
         facts=kept,
-        calls=calls,
+        calls=shown_calls,
         chart=chart,
         axis=chart_axis(chart),
         csv=facts_to_csv(kept) if kept else "",
