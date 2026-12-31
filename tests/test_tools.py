@@ -40,6 +40,15 @@ def test_net_and_annual_unemployment_rank_their_own_tables() -> None:
     assert gross[0] == "AUS08"
 
 
+def test_a_year_does_not_turn_a_miss_into_hits() -> None:
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("zzzxxyyqqq 2020")
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("enhjørninger 2020")
+    hits = find_tabel("befolkning siden 1934", limit=8)
+    assert hits[0]["id"] == "BEFOLK2"
+
+
 def test_a_year_before_folk1a_ranks_a_table_that_covers_it() -> None:
     hits = find_tabel("befolkning siden 1934", limit=8)
     assert hits[0]["id"] == "BEFOLK2"

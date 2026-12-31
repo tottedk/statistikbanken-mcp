@@ -264,22 +264,22 @@ class StatbankClient:
         places = self._matching_places(tokens)
         catalogue = self._table_list()
         named_ids = _explicit_table_ids(query, catalogue)
+        years = _years_in_query(query)
+        population_query = any(
+            word in folded for word in ("befolkning", "indbyggere", "population", "people")
+        )
         ranked: list[tuple[int, int, dict[str, Any]]] = []
         for index, table in enumerate(catalogue):
             score = _score_table(table, tokens, folded, named_ids)
             place_hit = places if str(table.get("id")) == "FOLK1A" else []
-            years = _years_in_query(query)
-            population_query = any(
-                word in folded for word in ("befolkning", "indbyggere", "population", "people")
-            )
             if places and years and place_hit and population_query:
                 # The named municipality stays on FOLK1A. first_period shows
                 # when that series starts after the year.
                 score = (score or 0) + 1200
             elif place_hit:
                 score = (score or 0) + 250
-            elif years and not places:
-                score = (score or 0) + _coverage_adjustment(table, years)
+            elif years and not places and score is not None:
+                score = score + _coverage_adjustment(table, years)
             if score is None:
                 continue
             title = table.get("text") or ""
