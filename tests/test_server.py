@@ -29,6 +29,25 @@ def test_readme_lists_every_tool_and_version_is_1_0_0() -> None:
     assert __version__ == "1.0.0"
 
 
+def test_beregn_schema_lists_the_six_operations() -> None:
+    async def _schema() -> dict:
+        async with Client(mcp) as client:
+            listed = await client.list_tools()
+            beregn = next(tool for tool in listed.tools if tool.name == "beregn")
+            return dict(beregn.input_schema or {})
+
+    schema = asyncio.run(_schema())
+    operation = schema["properties"]["operation"]
+    assert operation.get("enum") == [
+        "difference",
+        "ratio",
+        "percent",
+        "percent_difference",
+        "per_capita",
+        "per_km2",
+    ]
+
+
 def test_open_ended_age_text_says_single_year_ages_are_summed() -> None:
     old = 'A value like ">=80" returns every code on its own row'
     hent_doc = hent_data.__doc__ or ""

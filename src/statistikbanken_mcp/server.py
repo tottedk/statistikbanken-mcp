@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import httpx
 from mcp.server import MCPServer
@@ -43,8 +43,9 @@ INSTRUCTIONS = (
     'Omit Tid or pass "(1)" for the latest period. '
     "A projection table (fremskrivning) and a forecast row (prognose) are marked "
     "projection. Say so; do not present them as observed figures. "
-    "beregn computes a difference, ratio, percent, per person, or per km2 from "
-    "two fetched numbers and returns numerator, denominator, result, and unit."
+    "beregn computes a difference, ratio, percent, percent_difference, per person, "
+    "or per km2 from two fetched numbers and returns numerator, denominator, "
+    "result, and unit."
 )
 
 mcp = MCPServer("statistikbanken", instructions=INSTRUCTIONS)
@@ -226,10 +227,27 @@ def hent_data(
 
 
 @mcp.tool()
-def beregn(operation: str, numerator: float, denominator: float) -> dict[str, Any]:
+def beregn(
+    operation: Literal[
+        "difference",
+        "ratio",
+        "percent",
+        "percent_difference",
+        "per_capita",
+        "per_km2",
+    ],
+    numerator: float,
+    denominator: float,
+) -> dict[str, Any]:
     """Compute a figure from two numbers that were already fetched.
 
-    operation is difference, ratio, percent, per_capita, or per_km2.
+    operation is one of:
+    difference: numerator minus denominator.
+    ratio: numerator divided by denominator.
+    percent: numerator divided by denominator, times 100.
+    percent_difference: (numerator minus denominator) divided by denominator, times 100.
+    per_capita: numerator divided by denominator, per person.
+    per_km2: numerator divided by denominator, per km2.
     The result has numerator, denominator, result, and unit. Quote that result.
     """
     return _guard(lambda: compute_figure(operation, numerator, denominator))
