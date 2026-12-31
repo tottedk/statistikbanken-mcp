@@ -34,8 +34,9 @@ INSTRUCTIONS = (
     'sum_from {"ALDER": "80"} totals 80 and older. '
     'sum_range {"ALDER": ["0", "17"]} totals a numeric range. '
     'sum_range {"ALDER": ["25-29", "30-34"]} adds those codes. '
-    'A value like ">=80" returns every code on its own row. It does not add them. '
-    "Do not sum a time variable across several places or a range such as >=80. "
+    'On a single-year age variable, ">=80" or "80+" is summed (sum_from) and the '
+    "result notes the substitution. On Tid, a range lists periods. "
+    "Do not sum a time variable across several places. "
     'For the change over time, pass Tid in values as ">=2015K1". '
     "A values entry may be one code or several codes separated by a comma. "
     "A trailing 0 marked unpublished is a period the API has not published yet. "
@@ -209,7 +210,8 @@ def hent_data(
     ">=80" together with sum_from {"ALDER": "80"} is the same sum: the values
     entry is ignored and the result says so. sum_from and sum_range belong
     beside values. If they are placed inside values, they are moved out.
-    ">=80" on its own returns one row per code.
+    On a single-year age variable, ">=80" on its own is summed (sum_from)
+    and the result notes the substitution. On Tid, a range lists periods.
 
     The result contains table, title, description, unit, periods, updated,
     source, and rows. Title, description, unit, and period say what the number

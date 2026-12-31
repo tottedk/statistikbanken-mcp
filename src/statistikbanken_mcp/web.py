@@ -64,7 +64,8 @@ Name the period in the answer. Do not open with the table id or the table title.
 If the table title, unit, or description only partly matches the question, say so.
 If the tools have no data, say so.
 Prefer sum_from or sum_range when a total is needed.
-A value like >=80 lists rows. It does not add them.
+On a single-year age variable, >=80 or 80+ is summed (sum_from) and the result notes it.
+On Tid, a range lists periods.
 Ages 80 and older are sum_from {"ALDER": "80"}. Pass that age yourself.
 The server does not read an age out of the question.
 You may also pass >=80 in values together with that sum_from. It is the same request.

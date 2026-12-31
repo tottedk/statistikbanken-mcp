@@ -8,7 +8,8 @@ from mcp import Client
 from mcp.types import TextContent
 
 from statistikbanken_mcp import __version__
-from statistikbanken_mcp.server import mcp
+from statistikbanken_mcp.server import INSTRUCTIONS, hent_data, mcp
+from statistikbanken_mcp.web import SYSTEM_PROMPT
 
 
 def test_client_sees_three_tools_and_a_real_call() -> None:
@@ -26,6 +27,18 @@ def test_readme_lists_every_tool_and_version_is_1_0_0() -> None:
     for name in asyncio.run(_names()):
         assert name in readme
     assert __version__ == "1.0.0"
+
+
+def test_open_ended_age_text_says_single_year_ages_are_summed() -> None:
+    old = 'A value like ">=80" returns every code on its own row'
+    hent_doc = hent_data.__doc__ or ""
+    assert old not in INSTRUCTIONS
+    assert old not in hent_doc
+    assert old not in SYSTEM_PROMPT
+    assert ">=80" in INSTRUCTIONS
+    assert "sum_from" in INSTRUCTIONS
+    assert "one row per code" not in hent_doc
+    assert "A value like >=80 lists rows" not in SYSTEM_PROMPT
 
 
 async def _session() -> None:
