@@ -276,8 +276,10 @@ def test_new_cars_and_gentofte_dwellings_match_the_known_totals(
 ) -> None:
     cars = hent_data("BIL55", {"REGBIL": ["4000101002"], "Tid": ["2025"]})
     assert cars["rows"][0]["Tid"] == "2025"
-    # Sum of the twelve published months, checked 14 Nov 2026. Revised from 185394.
-    assert cars["rows"][0]["value"] == 185395
+    # Box-verified 31 Dec 2026 14:41 CET, because this VM cannot reach
+    # api.statbank.dk. GET https://api.statbank.dk/v1/data/BIL55/CSV?REGBIL=4000101002&Tid=2025M01..2025M12
+    # (all 12 months listed) summed INDHOLD = 185394; tableinfo BIL55 updated = 2026-12-10T08:00:00.
+    assert cars["rows"][0]["value"] == 185394
     assert cars["rows"][0]["year_total"]["method"] == "sum"
     homes = hent_data("BOL101", {"OMRÅDE": ["157"]})
     assert len(homes["rows"]) == 1
