@@ -3176,6 +3176,9 @@ def test_density_unit_spellings_use_the_same_figure() -> None:
     ):
         answer = guard_answer(question, "kun tekst", facts)
         assert "200" in answer, question
+        reversed_answer = guard_answer(question, "kun tekst", list(reversed(facts)))
+        assert "200" in reversed_answer, question
+        assert "0,005" not in reversed_answer, question
 
 
 def test_a_parish_figure_is_not_called_a_municipality() -> None:

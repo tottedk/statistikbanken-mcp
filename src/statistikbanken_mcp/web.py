@@ -1149,15 +1149,36 @@ def _share_pair(
     return None
 
 
+def _fact_unit(facts: list[dict[str, Any]], detail: str, period: str) -> str:
+    for fact in facts:
+        if str(fact.get("detail") or "") == detail and str(fact.get("period") or "") == period:
+            return str(fact.get("unit") or "")
+    return ""
+
+
+def _is_km2_unit(unit: str) -> bool:
+    folded = unit.casefold().replace("²", "2").replace(" ", "")
+    return "km2" in folded
+
+
 def _operand_pair(
     question: str,
     operation: str,
     points: list[tuple[str, float, str, str]],
+    facts: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[str, float, str, str], tuple[str, float, str, str]] | None:
     if operation == "percent":
         share = _share_pair(question, points)
         if share is not None:
             return share
+    if operation == "per_km2":
+        if facts is None or len(points) != 2:
+            return None
+        area = [point for point in points if _is_km2_unit(_fact_unit(facts, point[3], point[2]))]
+        other = [point for point in points if point not in area]
+        if len(area) != 1 or len(other) != 1:
+            return None
+        return other[0], area[0]
     if len(points) != 2:
         return None
     return points[0], points[1]
@@ -1168,7 +1189,7 @@ def _derived_line(question: str, facts: list[dict[str, Any]]) -> str | None:
     operation = _derived_operation(question)
     if operation is None:
         return None
-    pair = _operand_pair(question, operation, _series_points(facts))
+    pair = _operand_pair(question, operation, _series_points(facts), facts)
     if pair is None:
         return None
     (
