@@ -2,15 +2,30 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 from mcp import Client
 from mcp.types import TextContent
 
+from statistikbanken_mcp import __version__
 from statistikbanken_mcp.server import mcp
 
 
 def test_client_sees_three_tools_and_a_real_call() -> None:
     asyncio.run(_session())
+
+
+def test_readme_lists_every_tool_and_version_is_1_0_0() -> None:
+    readme = Path("README.md").read_text(encoding="utf-8")
+
+    async def _names() -> list[str]:
+        async with Client(mcp) as client:
+            listed = await client.list_tools()
+            return [tool.name for tool in listed.tools]
+
+    for name in asyncio.run(_names()):
+        assert name in readme
+    assert __version__ == "1.0.0"
 
 
 async def _session() -> None:

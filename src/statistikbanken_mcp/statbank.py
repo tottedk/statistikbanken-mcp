@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 BASE_URL = "https://api.statbank.dk/v1"
-USER_AGENT = "statistikbanken-mcp/0.1"
+USER_AGENT = "statistikbanken-mcp/1.0.0"
 VALUE_LIST_CAP = 50
 
 # Everyday words and a few English ones, only where the table title uses another term.

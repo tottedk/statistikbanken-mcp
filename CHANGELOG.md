@@ -3,13 +3,13 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-There is no tagged release. v1.0.0 is the first planned tag. Each entry under [Unreleased] is a merged pull request, and the date is the merge commit.
+v1.0.0 was released on 2026-11-21. Each later entry under [Unreleased] is a merged pull request, and the date is the merge commit.
 
 The initial commit on 2026-10-31 added only the title line of the README.
 
-## [1.0.0] - unreleased
+## [1.0.0] - 2026-11-21
 
-- Three MCP tools: `find_tabel` searches the catalogue, `tabelinfo` reads a table's codes, and `hent_data` fetches the rows.
+- Four MCP tools: `find_tabel` searches the catalogue, `tabelinfo` reads a table's codes, `hent_data` fetches the rows, and `beregn` computes a figure from two fetched numbers.
 - A Danish web page calls those tools. A number guard shows only figures from the fetched rows.
 - In public mode the page enforces a daily cap, a per-minute limit, a tool-call cap, a length cap, and a concurrency cap. The daily count resets when the process restarts unless `STATBANK_STATE_FILE` points to persistent storage.
 - An evaluation runner, `uv run python -m evals.run`, scores answers. It is not part of the test suite.

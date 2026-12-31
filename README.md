@@ -2,7 +2,7 @@
 
 Language models invent numbers. This project fetches the figure from [Danmarks Statistik](https://www.dst.dk)'s public [Statistikbanken](https://www.statistikbanken.dk) and cites the table id and period. No API key.
 
-Statistikbanken has more than 2,000 tables and no free-text search. An assistant gets three tools: find a table, read its codes, then fetch the rows.
+Statistikbanken has more than 2,000 tables and no free-text search. An assistant gets four tools: find a table, read its codes, fetch the rows, and compute a figure from two fetched numbers.
 
 ## First answer
 
@@ -72,6 +72,7 @@ Names are Danish. Arguments and descriptions are English.
 | `find_tabel` | Search by id, title, and variable name. Some words are enough. Municipality names are matched on FOLK1A and returned with their codes. Population by municipality or age leads with FOLK1A, population by origin with FOLK1E, registered unemployment with AUS08, personal income with INDKP105, and reported crimes with STRAF10. A miss is an error, not an empty list. |
 | `tabelinfo` | Variables and the codes `hent_data` accepts. Time is first, last, and count. Long value lists are capped; `values_filter` looks up the rest. |
 | `hent_data` | Fetch rows. Values may be codes or labels (`Esbjerg`, `Kobenhavn`). A variable left out is set to a top-level total and listed in `defaults`. Time left out is the latest published period. `sum_from` and `sum_range` use the API's own sum. A complete year on a quarterly or monthly table is one yearly figure: flows are added, levels are averaged, and the note says which. `i år`, `i fjor`, `sidste år`, and `sidste måned` follow today's calendar. A trailing 0 marked `unpublished` is not published yet. A fremskrivning table, or a row labelled prognose, is marked `projection`. |
+| `beregn` | Compute a figure from two numbers that were already fetched. Operations: `difference` (numerator − denominator), `ratio` (numerator / denominator), `percent` (numerator / denominator × 100), `percent_difference` ((numerator − denominator) / denominator × 100), `per_capita` (numerator / denominator, per person), and `per_km2` (numerator / denominator, per km²). |
 
 Read `title`, `description`, `unit`, and `periods` on the result. They say what the number measures.
 
@@ -105,7 +106,7 @@ uv run mcp dev src/statistikbanken_mcp/server.py
 
 ## Web page
 
-`statistikbanken-web` is a local page. It asks an OpenAI-compatible chat client, Ollama or xAI, to call the same three tools.
+`statistikbanken-web` is a local page. It asks an OpenAI-compatible chat client, Ollama or xAI, to call the same four tools.
 
 ```bash
 uv run statistikbanken-web
@@ -147,7 +148,7 @@ The scored run is Grok, not these local trials. See [evals/reports/2026-11-05-gr
 
 ## Why this, not a clone
 
-Other MCP servers wrap Statistikbanken too, including Datavej. This one is three tools, `find_tabel`, `tabelinfo`, and `hent_data`, rather than a clone of the API's SUBJECTS, TABLES, INFO, and DATA endpoints. Search preferences, label lookup, and a yearly sum or average sit inside `hent_data`. The Danish web page has a number guard. A 105-question run against the live API is in the evaluation report above.
+Other MCP servers wrap Statistikbanken too, including Datavej. This one is four tools, `find_tabel`, `tabelinfo`, `hent_data`, and `beregn`, rather than a clone of the API's SUBJECTS, TABLES, INFO, and DATA endpoints. Search preferences, label lookup, and a yearly sum or average sit inside `hent_data`. The Danish web page has a number guard. A 105-question run against the live API is in the evaluation report above.
 
 ## Limits
 
@@ -157,7 +158,7 @@ Other MCP servers wrap Statistikbanken too, including Datavej. This one is three
 
 ## Evaluation
 
-`evals/questions.json` holds 100 questions from 1 November 2026, five owner questions (101–105), two population-growth questions (106–107), and twelve probes from 7 November 2026 (108–119, scratch ids 201–212). The runner uses the same path as the web page (`answer_with_server` with `--llm xai`). It does not open a port. It is not part of `uv run pytest` or CI. A full run calls xAI and costs money.
+`evals/questions.json` holds 230 questions (ids 1–130 and 201–300). The runner uses the same path as the web page (`answer_with_server` with `--llm xai`). It does not open a port. It is not part of `uv run pytest` or CI. A full run calls xAI and costs money.
 
 ```bash
 uv run python -m evals.run
