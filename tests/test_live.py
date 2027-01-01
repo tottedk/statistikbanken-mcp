@@ -276,8 +276,10 @@ def test_new_cars_and_gentofte_dwellings_match_the_known_totals(
 ) -> None:
     cars = hent_data("BIL55", {"REGBIL": ["4000101002"], "Tid": ["2025"]})
     assert cars["rows"][0]["Tid"] == "2025"
-    # Sum of the twelve published months, checked 14 Nov 2026. Revised from 185394.
-    assert cars["rows"][0]["value"] == 185395
+    # Box-verified 31 Dec 2026 14:41 CET, because this VM cannot reach
+    # api.statbank.dk. GET https://api.statbank.dk/v1/data/BIL55/CSV?REGBIL=4000101002&Tid=2025M01..2025M12
+    # (all 12 months listed) summed INDHOLD = 185394; tableinfo BIL55 updated = 2026-12-10T08:00:00.
+    assert cars["rows"][0]["value"] == 185394
     assert cars["rows"][0]["year_total"]["method"] == "sum"
     homes = hent_data("BOL101", {"OMRÅDE": ["157"]})
     assert len(homes["rows"]) == 1
@@ -332,32 +334,29 @@ def test_calendar_phrases_follow_today_live(live_client: StatbankClient) -> None
     today = date.today()
     previous_year = str(today.year - 1)
     this_year = str(today.year)
-    direct = hent_data(
-        "IDRFOR01",
-        {
-            "BLSTKOM": ["561"],
-            "ORGANISATION": ["100"],
-            "AKTP": ["104", "105"],
-            "Tid": [previous_year],
-        },
-    )
-    phrase = hent_data(
-        "IDRFOR01",
-        {
-            "BLSTKOM": ["561"],
-            "ORGANISATION": ["100"],
-            "AKTP": ["104", "105"],
-            "Tid": ["i fjor"],
-        },
-    )
-    assert {row["AKTP"]: row["value"] for row in phrase["rows"]} == {
-        row["AKTP"]: row["value"] for row in direct["rows"]
-    }
-    assert all(row["Tid"] == previous_year for row in phrase["rows"])
     info = tabelinfo("IDRFOR01")
     latest = next(item for item in info["variables"] if item["id"] == "Tid")["time_span"]["last"][
         "id"
     ]
+    selection = {
+        "BLSTKOM": ["561"],
+        "ORGANISATION": ["100"],
+        "AKTP": ["104", "105"],
+    }
+    if previous_year <= latest:
+        direct = hent_data("IDRFOR01", {**selection, "Tid": [previous_year]})
+        phrase = hent_data("IDRFOR01", {**selection, "Tid": ["i fjor"]})
+        assert {row["AKTP"]: row["value"] for row in phrase["rows"]} == {
+            row["AKTP"]: row["value"] for row in direct["rows"]
+        }
+        assert all(row["Tid"] == previous_year for row in phrase["rows"])
+    else:
+        # 'i fjor' is unpublished=True, so the error is the English not-published form.
+        with pytest.raises(ToolError, match="not published") as caught:
+            hent_data("IDRFOR01", {**selection, "Tid": ["i fjor"]})
+        message = str(caught.value)
+        assert previous_year in message
+        assert latest in message
     if this_year > latest:
         with pytest.raises(ToolError, match="not published") as caught:
             hent_data(

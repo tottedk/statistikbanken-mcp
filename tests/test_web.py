@@ -6,6 +6,7 @@ import asyncio
 import csv
 import io
 import json
+import socket
 import threading
 from datetime import date, datetime
 from http.client import HTTPConnection
@@ -829,6 +830,53 @@ def test_each_question_starts_a_fresh_conversation() -> None:
     assert second.answer == NO_DATA_ANSWER
 
 
+def test_only_transient_model_errors_are_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from statistikbanken_mcp.web import answer_with_server
+
+    settings = Settings(
+        llm="xai",
+        base_url="https://api.x.ai/v1",
+        model="grok-4",
+        api_key="dummy",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+
+    def run_status(status: int | None, *, timeout: bool = False) -> int:
+        counts = {"n": 0}
+
+        def once(_settings: Settings, _question: str) -> TurnResult:
+            counts["n"] += 1
+
+            def handler(request: httpx.Request) -> httpx.Response:
+                if timeout:
+                    raise httpx.TimeoutException("model hung")
+                return httpx.Response(status or 500, json={"error": "no"})
+
+            http = httpx.Client(transport=httpx.MockTransport(handler))
+            client = ChatClient("https://api.x.ai/v1", "dummy", "grok-4", 1, http=http)
+            try:
+                client.complete([{"role": "user", "content": "hej"}], [])
+            finally:
+                client.close()
+            return TurnResult(answer="ok", facts=[], calls=[])
+
+        monkeypatch.setattr("statistikbanken_mcp.web._answer_once", once)
+        with pytest.raises(LLMError):
+            answer_with_server(settings, "hej")
+        return counts["n"]
+
+    assert run_status(401) == 1
+    assert run_status(503) == 2
+    assert run_status(None, timeout=True) == 2
+
+
 def test_llm_timeout_is_distinct_from_a_statbank_timeout(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -1199,6 +1247,113 @@ def _post(port: int, payload: dict, path: str = "/api/ask") -> HTTPConnection:
     body = json.dumps(payload).encode()
     connection.request("POST", path, body=body, headers={"Content-Type": "application/json"})
     return connection.getresponse()
+
+
+def _raw_post(port: int, content_length: str) -> bytes:
+    request = (
+        "POST /api/ask HTTP/1.1\r\n"
+        "Host: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\n"
+        f"Content-Length: {content_length}\r\n"
+        "\r\n"
+        '{"question":"hej"}'
+    )
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(request.encode())
+        chunks = [sock.recv(4096)]
+        sock.settimeout(1)
+        try:
+            while True:
+                more = sock.recv(4096)
+                if not more:
+                    break
+                chunks.append(more)
+        except TimeoutError:
+            pass
+    return b"".join(chunks)
+
+
+def test_post_requires_application_json() -> None:
+    settings = Settings(
+        llm="ollama",
+        base_url="http://127.0.0.1:11434/v1",
+        model="qwen2.5",
+        api_key="ollama",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+    called = {"n": 0}
+
+    def answer(question: str) -> TurnResult:
+        called["n"] += 1
+        return TurnResult(answer=f"Svar: {question}", facts=[], calls=[])
+
+    handler = _handler(settings, Limiter(10, 10), answer)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        body = json.dumps({"question": "hej"}).encode()
+        plain = HTTPConnection("127.0.0.1", port, timeout=5)
+        plain.request("POST", "/api/ask", body=body, headers={"Content-Type": "text/plain"})
+        rejected = plain.getresponse()
+        assert rejected.status == 415
+        rejected.read()
+        assert called["n"] == 0
+        charset = HTTPConnection("127.0.0.1", port, timeout=5)
+        charset.request(
+            "POST",
+            "/api/ask",
+            body=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        accepted = charset.getresponse()
+        assert accepted.status == 200
+        accepted.read()
+        assert called["n"] == 1
+    finally:
+        server.shutdown()
+
+
+def test_invalid_content_length_is_rejected() -> None:
+    settings = Settings(
+        llm="ollama",
+        base_url="http://127.0.0.1:11434/v1",
+        model="qwen2.5",
+        api_key="ollama",
+        host="127.0.0.1",
+        port=0,
+        daily_cap=10,
+        per_minute=10,
+        max_question_chars=100,
+        max_tool_calls=2,
+        llm_timeout=5,
+        tool_timeout=30,
+    )
+
+    def answer(question: str) -> TurnResult:
+        return TurnResult(answer=f"Svar: {question}", facts=[], calls=[])
+
+    handler = _handler(settings, Limiter(10, 10), answer)
+    assert handler.timeout == 30
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        for length in ("-1", "abc"):
+            response = _raw_post(port, length)
+            assert b" 400 " in response.split(b"\r\n", 1)[0], length
+            assert b"Traceback" not in response
+    finally:
+        server.shutdown()
 
 
 def test_chart_series_groups_periods_and_skips_a_single_point() -> None:
@@ -1688,6 +1843,29 @@ def test_a_long_series_still_quotes_the_latest_endpoint() -> None:
     assert "2000" in answer
 
 
+def test_coverage_uses_the_full_folk1a_tabelinfo_result() -> None:
+    from statistikbanken_mcp.server import tabelinfo
+
+    info = json.dumps(tabelinfo("FOLK1A"), ensure_ascii=False)
+    assert len(info) > 2000
+    tools = FakeTools({"tabelinfo": info, "find_tabel": "[]", "hent_data": "{}"})
+    model = ScriptedModel(
+        [
+            ChatReply("", [_call("tabelinfo", {"table": "FOLK1A"}, "c1")]),
+            ChatReply("Jeg fandt ingen tal.", []),
+        ]
+    )
+    result = asyncio.run(
+        run_turn(
+            model,
+            tools,
+            "Hvor mange boede der i Danmark i 2005?",
+            max_tool_calls=4,
+        )
+    )
+    assert "FOLK1A starter ved 2008K1" in result.answer
+
+
 def test_a_table_that_starts_later_is_named() -> None:
     question = "Hvor meget er befolkningen i Viborg Kommune vokset siden 2000?"
     calls = [
@@ -1870,6 +2048,84 @@ class _TimeoutThen:
         if len(fetches) == 1:
             return "Statistikbanken did not respond in time. Try a smaller request."
         return self.later
+
+
+def _declared_and_answered(messages: list[dict]) -> tuple[list[str], list[str]]:
+    declared: list[str] = []
+    answered: list[str] = []
+    for item in messages:
+        if item.get("role") == "assistant":
+            for call in item.get("tool_calls") or []:
+                declared.append(str(call["id"]))
+        if item.get("role") == "tool":
+            answered.append(str(item.get("tool_call_id")))
+    return declared, answered
+
+
+class _RecordingScript(ScriptedModel):
+    def __init__(self, replies: list[ChatReply]) -> None:
+        super().__init__(replies)
+        self.history: list[list[dict]] = []
+
+    def complete(self, messages: list[dict], tools: list[dict] | None) -> ChatReply:
+        self.history.append([dict(item) for item in messages])
+        return super().complete(messages, tools)
+
+
+def test_tool_replies_keep_declared_ids_after_retry_and_cap() -> None:
+    payload = {
+        "table": "FOLK1A",
+        "unit": "Antal",
+        "periods": ["2024K3"],
+        "rows": [{"OMRÅDE": "Rudersdal", "Tid": "2024K3", "value": 58381}],
+    }
+    timeout_tools = _TimeoutThen(json.dumps(payload))
+    timeout_model = _RecordingScript(
+        [
+            ChatReply(
+                "",
+                [
+                    _call(
+                        "hent_data",
+                        {"table": "FOLK1A", "values": {"OMRÅDE": ["230"], "Tid": ["2024K3"]}},
+                        "c2",
+                    )
+                ],
+            ),
+            ChatReply("58.381", []),
+        ]
+    )
+    asyncio.run(
+        run_turn(
+            timeout_model,
+            timeout_tools,
+            "Hvor mange indbyggere havde Rudersdal Kommune i 3. kvartal 2024?",
+            max_tool_calls=8,
+        )
+    )
+    declared, answered = _declared_and_answered(timeout_model.history[-1])
+    assert declared == answered
+    assert "c2" in declared
+    assert all(not item.endswith(":retry") for item in answered)
+
+    cap_tools = FakeTools({"find_tabel": "[]"})
+    cap_model = _RecordingScript(
+        [
+            ChatReply(
+                "",
+                [
+                    _call("find_tabel", {"query": "a"}, "c1"),
+                    _call("find_tabel", {"query": "b"}, "c2"),
+                    _call("find_tabel", {"query": "c"}, "c3"),
+                ],
+            ),
+            ChatReply("Delvist svar.", []),
+        ]
+    )
+    asyncio.run(run_turn(cap_model, cap_tools, "spørgsmål", max_tool_calls=1))
+    declared, answered = _declared_and_answered(cap_model.history[-1])
+    assert declared == ["c1", "c2", "c3"]
+    assert answered == ["c1", "c2", "c3"]
 
 
 def test_a_timed_out_fetch_is_retried_and_the_figure_is_shown() -> None:
@@ -2126,7 +2382,6 @@ def _fact(place: str, period: str, value: int | float, unpublished: bool = False
 
 
 @pytest.mark.live
-@pytest.mark.live
 def test_scripted_model_uses_the_question_age_not_its_codes() -> None:
     """The model must send the age. An explicit code, and a 0-17 value, are kept."""
 
@@ -2261,6 +2516,23 @@ def test_scripted_model_recovers_from_the_bad_time_sum() -> None:
     assert len(result.chart) == 2
     assert "2026K3" in result.answer
     assert "7,556" not in result.answer
+
+
+def test_mcp_runner_keeps_find_tabel_as_a_json_list() -> None:
+    async def _run() -> object:
+        from mcp import Client
+
+        from statistikbanken_mcp.server import mcp
+
+        async with Client(mcp) as client:
+            runner = McpRunner(client)
+            await runner.prepare()
+            result = await runner.call("find_tabel", {"query": "befolkning", "limit": 3})
+            return json.loads(result)
+
+    payload = asyncio.run(_run())
+    assert isinstance(payload, list)
+    assert len(payload) == 3
 
 
 def test_app_lists_tools_from_the_mcp_server() -> None:
@@ -2917,8 +3189,35 @@ def test_beregn_reports_numerator_denominator_and_result() -> None:
     assert payload["result"] == 12.5
     assert payload["unit"]
     calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
-    shown = _turn("Hvor stor er andelen?", "kun tekst", [], calls)
+    facts = [_population_fact(25), _population_fact(200, "2026K3", "Viborg")]
+    shown = _turn("Hvor stor er andelen?", "kun tekst", facts, calls)
     assert "12,5" in shown.answer
+
+
+def test_beregn_without_fetched_operands_is_not_shown() -> None:
+    from statistikbanken_mcp.server import beregn
+
+    payload = beregn("percent", 25, 200)
+    calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
+    shown = _turn("Hvor stor er andelen?", "kun tekst", [], calls)
+    assert "12,5" not in shown.answer
+    mixed = _turn(
+        "Hvor stor er andelen?",
+        "kun tekst",
+        [_population_fact(25)],
+        calls,
+    )
+    assert "12,5" not in mixed.answer
+
+
+def test_beregn_result_token_is_not_a_substring_match() -> None:
+    from statistikbanken_mcp.server import beregn
+
+    payload = beregn("difference", 114_766, 114_765)
+    facts = [_population_fact(114_766), _population_fact(114_765, "2025K4")]
+    calls = [{"name": "beregn", "arguments": "{}", "result": json.dumps(payload)}]
+    shown = guard_answer("Hvad er forskellen?", "Tallet er 114.766.", facts, calls)
+    assert "resultat 1" in shown
 
 
 def test_a_municipality_ranking_drops_non_municipal_areas() -> None:
@@ -3109,6 +3408,9 @@ def test_density_unit_spellings_use_the_same_figure() -> None:
     ):
         answer = guard_answer(question, "kun tekst", facts)
         assert "200" in answer, question
+        reversed_answer = guard_answer(question, "kun tekst", list(reversed(facts)))
+        assert "200" in reversed_answer, question
+        assert "0,005" not in reversed_answer, question
 
 
 def test_a_parish_figure_is_not_called_a_municipality() -> None:

@@ -40,6 +40,23 @@ def test_net_and_annual_unemployment_rank_their_own_tables() -> None:
     assert gross[0] == "AUS08"
 
 
+def test_a_year_does_not_turn_a_miss_into_hits() -> None:
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("zzzxxyyqqq 2020")
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("enhjørninger 2020")
+    hits = find_tabel("befolkning siden 1934", limit=8)
+    assert hits[0]["id"] == "BEFOLK2"
+
+
+def test_folketal_with_a_year_still_returns_folk1a() -> None:
+    hits = find_tabel("folketal 2020", limit=10)
+    ids = [hit["id"] for hit in hits]
+    assert "FOLK1A" in ids
+    with pytest.raises(ToolError, match="No table matches"):
+        find_tabel("zzzxxyyqqq 2020")
+
+
 def test_a_year_before_folk1a_ranks_a_table_that_covers_it() -> None:
     hits = find_tabel("befolkning siden 1934", limit=8)
     assert hits[0]["id"] == "BEFOLK2"
@@ -462,6 +479,36 @@ def test_sum_from_nested_in_values_is_moved_out(calls: list[dict[str, object]]) 
     assert "list_type" not in message
 
 
+def test_integer_codes_match_the_string_form() -> None:
+    integer = hent_data(
+        "FOLK1A",
+        values={"OMRÅDE": ["561", "791"]},
+        sum_range={"ALDER": [0, 17]},
+    )
+    string = hent_data(
+        "FOLK1A",
+        values={"OMRÅDE": ["561", "791"]},
+        sum_range={"ALDER": ["0", "17"]},
+    )
+    assert integer["rows"] == string["rows"]
+    assert integer["rows"][0]["value"] == 21616
+    tid = hent_data(
+        "FOLK1A",
+        values={
+            "OMRÅDE": ["561"],
+            "KØN": ["TOT"],
+            "CIVILSTAND": ["TOT"],
+            "ALDER": ["IALT"],
+            "Tid": 2026,
+        },
+    )
+    assert tid["rows"]
+    with pytest.raises(ToolError, match="must be a list of codes"):
+        hent_data("FOLK1A", values={"OMRÅDE": ["561"], "Tid": True})
+    with pytest.raises(ToolError, match="must be a list of codes"):
+        hent_data("FOLK1A", values={"OMRÅDE": ["561"], "Tid": [True]})
+
+
 def test_open_ended_age_becomes_sum_from(calls: list[dict[str, object]]) -> None:
     phrases = ["80+", ">=80", "80-", "80 og derover", "over 80"]
     for phrase in phrases:
@@ -511,6 +558,17 @@ def test_tabelinfo_filter_finds_a_value_past_the_cap() -> None:
             "value_count": 1,
         }
     ]
+
+
+def test_a_genuine_zero_on_a_place_row_is_not_unpublished() -> None:
+    from statistikbanken_mcp.statbank import _flag_unpublished
+
+    rows = [
+        {"OMRÅDE": "A", "value": 5},
+        {"OMRÅDE": "B", "value": 0},
+    ]
+    _flag_unpublished(rows)
+    assert "unpublished" not in rows[1]
 
 
 def test_explicit_code_sum_and_unpublished_zeros() -> None:

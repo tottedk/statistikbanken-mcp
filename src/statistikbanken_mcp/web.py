@@ -64,7 +64,8 @@ Name the period in the answer. Do not open with the table id or the table title.
 If the table title, unit, or description only partly matches the question, say so.
 If the tools have no data, say so.
 Prefer sum_from or sum_range when a total is needed.
-A value like >=80 lists rows. It does not add them.
+On a single-year age variable, >=80 or 80+ is summed (sum_from) and the result notes it.
+On Tid, a range lists periods.
 Ages 80 and older are sum_from {"ALDER": "80"}. Pass that age yourself.
 The server does not read an age out of the question.
 You may also pass >=80 in values together with that sum_from. It is the same request.
@@ -652,6 +653,19 @@ form.addEventListener("submit", async (event) => {
 class LLMError(Exception):
     """The model could not be called. The message is safe to show."""
 
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        retryable: bool | None = None,
+        status: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        if retryable is None:
+            retryable = message == LLM_TIMEOUT_TEXT
+        self.retryable = retryable
+
 
 @dataclass
 class ToolCall:
@@ -728,9 +742,19 @@ class ChatClient:
             response.raise_for_status()
             payload = response.json()
         except httpx.TimeoutException as exc:
-            raise LLMError(LLM_TIMEOUT_TEXT) from exc
+            raise LLMError(LLM_TIMEOUT_TEXT, retryable=True) from exc
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            retryable = status == 429 or status >= 500
+            raise LLMError(
+                "Kunne ikke kontakte modellen.",
+                retryable=retryable,
+                status=status,
+            ) from exc
+        except httpx.ConnectError as exc:
+            raise LLMError("Kunne ikke kontakte modellen.", retryable=True) from exc
         except (httpx.HTTPError, json.JSONDecodeError) as exc:
-            raise LLMError("Kunne ikke kontakte modellen.") from exc
+            raise LLMError("Kunne ikke kontakte modellen.", retryable=False) from exc
         return _parse_reply(payload)
 
 
@@ -849,9 +873,19 @@ async def run_turn(
             )
             return _turn(question, answer, facts, calls)
         messages.append(_assistant_message(reply))
-        for call in reply.tool_calls:
+        pending = list(reply.tool_calls)
+        for index, call in enumerate(pending):
             if used >= max_tool_calls:
+                for skipped in pending[index:]:
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": skipped.id,
+                            "content": "Not run: tool limit reached.",
+                        }
+                    )
                 break
+            original_id = call.id
             if call.name == "find_tabel" and isinstance(call.arguments, dict):
                 call.arguments = apply_search_context(question, call.arguments)
             if call.name == "hent_data" and isinstance(call.arguments, dict):
@@ -870,11 +904,12 @@ async def run_turn(
                 call.name == "hent_data"
                 and isinstance(call.arguments, dict)
                 and _fetch_timed_out(result)
+                and used + 1 < max_tool_calls
             ):
                 calls.append(_trace(call, result))
                 used += 1
                 call = ToolCall(
-                    id=f"{call.id}:retry",
+                    id=original_id,
                     name=call.name,
                     arguments=_retry_fetch(call.arguments),
                     raw=call.raw,
@@ -889,7 +924,7 @@ async def run_turn(
             messages.append(
                 {
                     "role": "tool",
-                    "tool_call_id": call.id,
+                    "tool_call_id": original_id,
                     "content": _model_result(call.name, result),
                 }
             )
@@ -1148,15 +1183,36 @@ def _share_pair(
     return None
 
 
+def _fact_unit(facts: list[dict[str, Any]], detail: str, period: str) -> str:
+    for fact in facts:
+        if str(fact.get("detail") or "") == detail and str(fact.get("period") or "") == period:
+            return str(fact.get("unit") or "")
+    return ""
+
+
+def _is_km2_unit(unit: str) -> bool:
+    folded = unit.casefold().replace("²", "2").replace(" ", "")
+    return "km2" in folded
+
+
 def _operand_pair(
     question: str,
     operation: str,
     points: list[tuple[str, float, str, str]],
+    facts: list[dict[str, Any]] | None = None,
 ) -> tuple[tuple[str, float, str, str], tuple[str, float, str, str]] | None:
     if operation == "percent":
         share = _share_pair(question, points)
         if share is not None:
             return share
+    if operation == "per_km2":
+        if facts is None or len(points) != 2:
+            return None
+        area = [point for point in points if _is_km2_unit(_fact_unit(facts, point[3], point[2]))]
+        other = [point for point in points if point not in area]
+        if len(area) != 1 or len(other) != 1:
+            return None
+        return other[0], area[0]
     if len(points) != 2:
         return None
     return points[0], points[1]
@@ -1167,7 +1223,7 @@ def _derived_line(question: str, facts: list[dict[str, Any]]) -> str | None:
     operation = _derived_operation(question)
     if operation is None:
         return None
-    pair = _operand_pair(question, operation, _series_points(facts))
+    pair = _operand_pair(question, operation, _series_points(facts), facts)
     if pair is None:
         return None
     (
@@ -1397,9 +1453,23 @@ def _trace(call: ToolCall, result: str) -> dict[str, str]:
     arguments = call.arguments if isinstance(call.arguments, dict) else {}
     return {
         "name": call.name,
-        "arguments": _short(json.dumps(arguments, ensure_ascii=False, indent=2), TRACE_LIMIT),
-        "result": _short(result, TRACE_LIMIT),
+        "arguments": json.dumps(arguments, ensure_ascii=False, indent=2),
+        "result": result,
     }
+
+
+def _short_calls(calls: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Keep the page payload small. Guard checks use the full results."""
+    shortened: list[dict[str, str]] = []
+    for call in calls:
+        shortened.append(
+            {
+                "name": call.get("name") or "",
+                "arguments": _short(str(call.get("arguments") or ""), TRACE_LIMIT),
+                "result": _short(str(call.get("result") or ""), TRACE_LIMIT),
+            }
+        )
+    return shortened
 
 
 def _top_table(result: str) -> str | None:
@@ -2049,11 +2119,12 @@ def _turn(
     facts: list[dict[str, Any]],
     calls: list[dict[str, str]],
 ) -> TurnResult:
+    shown_calls = _short_calls(calls)
     if _household_exact_unpublished(question):
         return TurnResult(
             answer=_UNPUBLISHED_HOUSEHOLD,
             facts=[],
-            calls=calls,
+            calls=shown_calls,
             chart=[],
             csv="",
             show_numbers=False,
@@ -2067,14 +2138,14 @@ def _turn(
     if refusal:
         # The rows are real, but they are not the question. Do not chart them.
         return TurnResult(
-            answer=refusal, facts=[], calls=calls, chart=[], csv="", show_numbers=False
+            answer=refusal, facts=[], calls=shown_calls, chart=[], csv="", show_numbers=False
         )
     kept = _dedupe_facts(facts)
     chart = chart_series(kept)
     return TurnResult(
         answer=guard_answer(question, answer, kept, calls),
         facts=kept,
-        calls=calls,
+        calls=shown_calls,
         chart=chart,
         axis=chart_axis(chart),
         csv=facts_to_csv(kept) if kept else "",
@@ -2795,20 +2866,28 @@ def guard_answer(
     text = _with_partial_year(question, facts, text)
     text = _with_part_total(question, facts, text)
     text = _with_age_coverage(question, facts, text)
-    extra = _computed_sentence(calls)
+    extra = _computed_sentence(calls, facts)
     if not extra:
         return text
     token = extra.split("resultat ", 1)[-1].split(" ", 1)[0].rstrip(".")
-    if token in text:
+    try:
+        stated = _parse_stat_number(token)
+    except ValueError:
+        stated = None
+    if stated is not None and _near(stated, set(_numbers_in(text))):
         return text
     if not text or text in {NO_DATA_ANSWER, NO_FETCHED_NUMBERS}:
         return extra
     return f"{text}\n{extra}"
 
 
-def _computed_sentence(calls: list[dict[str, str]] | None) -> str:
+def _computed_sentence(
+    calls: list[dict[str, str]] | None,
+    facts: list[dict[str, Any]],
+) -> str:
     if not calls:
         return ""
+    allowed = {float(fact["value"]) for fact in facts if _single_value(fact)}
     for call in reversed(calls):
         if call.get("name") != "beregn":
             continue
@@ -2823,6 +2902,8 @@ def _computed_sentence(calls: list[dict[str, str]] | None) -> str:
             denominator = float(payload["denominator"])
             result = float(payload["result"])
         except (TypeError, ValueError, KeyError):
+            continue
+        if not (_near(numerator, allowed) and _near(denominator, allowed)):
             continue
         unit = str(payload.get("unit") or "").strip()
         unit_bit = f" ({unit})" if unit else ""
@@ -4889,6 +4970,9 @@ class McpRunner:
 
     async def call(self, name: str, arguments: dict[str, Any]) -> str:
         result = await self._client.call_tool(name, arguments)
+        structured = getattr(result, "structured_content", None)
+        if isinstance(structured, dict) and "result" in structured:
+            return json.dumps(structured["result"], ensure_ascii=False)
         parts = [block.text for block in result.content if getattr(block, "text", None)]
         return "\n".join(parts)
 
@@ -4896,7 +4980,9 @@ class McpRunner:
 def _transient(exc: BaseException) -> bool:
     """One retry is worth it for a dropped model call or a dead MCP session."""
     for leaf in _unwrap(exc):
-        if isinstance(leaf, (LLMError, TimeoutError, ConnectionError)):
+        if isinstance(leaf, LLMError):
+            return leaf.retryable
+        if isinstance(leaf, (TimeoutError, ConnectionError)):
             return True
         folded = type(leaf).__name__.casefold()
         if "timeout" in folded or "mcperror" in folded or folded.startswith("connect"):
@@ -5044,6 +5130,8 @@ def _handler(settings: Settings, limiter: Limiter, answer: Any) -> type[BaseHTTP
     gate = _Gate(settings.max_concurrent) if settings.max_concurrent else None
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 30
+
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path == "/healthz":
@@ -5059,8 +5147,20 @@ def _handler(settings: Settings, limiter: Limiter, answer: Any) -> type[BaseHTTP
         def do_POST(self) -> None:  # noqa: N802
             if not self._proxy_ok():
                 return
+            media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().casefold()
+            if media != "application/json":
+                self._json(415, {"error": "Content-Type skal være application/json."})
+                return
             path = self.path.split("?", 1)[0]
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw_length = self.headers.get("Content-Length", "0") or "0"
+            try:
+                length = int(raw_length)
+            except ValueError:
+                self._json(400, {"error": "Forespørgslen kunne ikke læses."})
+                return
+            if length < 0:
+                self._json(400, {"error": "Forespørgslen kunne ikke læses."})
+                return
             limit = EXPORT_MAX_BYTES if path == "/api/export" else MAX_BODY_BYTES
             if length > limit:
                 self._json(400, {"error": "Forespørgslen er for lang."})

@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 
 BASE_URL = "https://api.statbank.dk/v1"
-USER_AGENT = "statistikbanken-mcp/0.1"
+USER_AGENT = "statistikbanken-mcp/1.0.0"
 VALUE_LIST_CAP = 50
 
 # Everyday words and a few English ones, only where the table title uses another term.
@@ -264,22 +264,32 @@ class StatbankClient:
         places = self._matching_places(tokens)
         catalogue = self._table_list()
         named_ids = _explicit_table_ids(query, catalogue)
+        years = _years_in_query(query)
+        population_query = any(
+            word in folded for word in ("befolkning", "indbyggere", "population", "people")
+        )
         ranked: list[tuple[int, int, dict[str, Any]]] = []
+        text_scores = [_score_table(table, tokens, folded, named_ids) for table in catalogue]
+        # A year may rank tables that cover it only after the query matched
+        # at least one table. A nonsense query plus a year stays a miss.
+        year_context = (
+            bool(years) and not places and any(score is not None for score in text_scores)
+        )
         for index, table in enumerate(catalogue):
-            score = _score_table(table, tokens, folded, named_ids)
+            score = text_scores[index]
             place_hit = places if str(table.get("id")) == "FOLK1A" else []
-            years = _years_in_query(query)
-            population_query = any(
-                word in folded for word in ("befolkning", "indbyggere", "population", "people")
-            )
             if places and years and place_hit and population_query:
                 # The named municipality stays on FOLK1A. first_period shows
                 # when that series starts after the year.
                 score = (score or 0) + 1200
             elif place_hit:
                 score = (score or 0) + 250
-            elif years and not places:
-                score = (score or 0) + _coverage_adjustment(table, years)
+            elif years and not places and score is not None:
+                score = score + _coverage_adjustment(table, years)
+            elif year_context and score is None:
+                coverage = _coverage_adjustment(table, years)
+                if coverage > 0:
+                    score = coverage
             if score is None:
                 continue
             title = table.get("text") or ""
@@ -1535,15 +1545,27 @@ def _coerce_code_map(raw: Any, name: str) -> dict[str, list[str]] | None:
     return {str(key): _coerce_code_list(value, f"{name}.{key}") for key, value in raw.items()}
 
 
+def _code_text(value: Any, name: str) -> str:
+    if isinstance(value, bool):
+        raise StatbankError(f"{name} must be a list of codes, or one code.")
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        return value
+    raise StatbankError(f"{name} must be a list of codes, or one code.")
+
+
 def _coerce_code_list(value: Any, name: str) -> list[str]:
+    if isinstance(value, bool):
+        raise StatbankError(f"{name} must be a list of codes, or one code.")
+    if isinstance(value, int):
+        return [str(value)]
     if isinstance(value, str):
         return _split_codes(value)
     if isinstance(value, list):
         codes: list[str] = []
         for item in value:
-            if not isinstance(item, str):
-                raise StatbankError(f"{name} must be a list of codes, or one code.")
-            codes.extend(_split_codes(item))
+            codes.extend(_split_codes(_code_text(item, name)))
         return codes
     raise StatbankError(f"{name} must be a list of codes, or one code.")
 
@@ -2945,12 +2967,24 @@ def _code_sample(variable: _Variable) -> str:
     return f"Codes: {listed}.{extra} Pass one of them in values."
 
 
+def _period_like_key(key: str, rows: list[dict[str, Any]]) -> bool:
+    folded = key.casefold()
+    if folded in {"tid", "periode", "period"}:
+        return True
+    values = [str(row.get(key) or "") for row in rows]
+    return bool(values) and all(
+        re.fullmatch(r"\d{4}(?:K[1-4]|M\d{2}|H[12])?", value) for value in values
+    )
+
+
 def _flag_unpublished(rows: list[dict[str, Any]]) -> None:
     if len(rows) < 2:
         return
     keys = [key for key in rows[0] if key != "value"]
     varying = [key for key in keys if len({row.get(key) for row in rows}) > 1]
     if len(varying) != 1:
+        return
+    if not _period_like_key(varying[0], rows):
         return
     trailing: list[dict[str, Any]] = []
     for row in reversed(rows):
