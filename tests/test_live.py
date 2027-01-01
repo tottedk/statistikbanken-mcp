@@ -334,32 +334,29 @@ def test_calendar_phrases_follow_today_live(live_client: StatbankClient) -> None
     today = date.today()
     previous_year = str(today.year - 1)
     this_year = str(today.year)
-    direct = hent_data(
-        "IDRFOR01",
-        {
-            "BLSTKOM": ["561"],
-            "ORGANISATION": ["100"],
-            "AKTP": ["104", "105"],
-            "Tid": [previous_year],
-        },
-    )
-    phrase = hent_data(
-        "IDRFOR01",
-        {
-            "BLSTKOM": ["561"],
-            "ORGANISATION": ["100"],
-            "AKTP": ["104", "105"],
-            "Tid": ["i fjor"],
-        },
-    )
-    assert {row["AKTP"]: row["value"] for row in phrase["rows"]} == {
-        row["AKTP"]: row["value"] for row in direct["rows"]
-    }
-    assert all(row["Tid"] == previous_year for row in phrase["rows"])
     info = tabelinfo("IDRFOR01")
     latest = next(item for item in info["variables"] if item["id"] == "Tid")["time_span"]["last"][
         "id"
     ]
+    selection = {
+        "BLSTKOM": ["561"],
+        "ORGANISATION": ["100"],
+        "AKTP": ["104", "105"],
+    }
+    if previous_year <= latest:
+        direct = hent_data("IDRFOR01", {**selection, "Tid": [previous_year]})
+        phrase = hent_data("IDRFOR01", {**selection, "Tid": ["i fjor"]})
+        assert {row["AKTP"]: row["value"] for row in phrase["rows"]} == {
+            row["AKTP"]: row["value"] for row in direct["rows"]
+        }
+        assert all(row["Tid"] == previous_year for row in phrase["rows"])
+    else:
+        # 'i fjor' is unpublished=True, so the error is the English not-published form.
+        with pytest.raises(ToolError, match="not published") as caught:
+            hent_data("IDRFOR01", {**selection, "Tid": ["i fjor"]})
+        message = str(caught.value)
+        assert previous_year in message
+        assert latest in message
     if this_year > latest:
         with pytest.raises(ToolError, match="not published") as caught:
             hent_data(
