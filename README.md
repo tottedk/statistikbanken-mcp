@@ -207,7 +207,7 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-GitHub Actions runs those Ruff commands and `uv run pytest` with no marker, so the live tests run there, on every push and pull request.
+GitHub Actions requires the Ruff commands and the offline suite (`uv run pytest -m 'not live'`). Live tests also run in CI, as a separate non-blocking job, because GitHub runners currently cannot reach `api.statbank.dk`. Live tests are verified locally (box and PC) before merge.
 
 ## Running as a public demo
 
